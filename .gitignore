@@ -1,3 +1,14 @@
 venv/
 .venv/
 tools/edit-weights/runs/
+# general
+.DS_Store
+__pycache__/
+*.pyc
+
+# specevaldataset generated outputs (keep data/specs)
+specevaldataset/data/local_inputs/
+specevaldataset/data/generations/
+specevaldataset/data/judgements/
+specevaldataset/data/reports/
+specevaldataset/logs/
