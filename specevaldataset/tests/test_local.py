@@ -61,6 +61,18 @@ class LocalTests(unittest.TestCase):
         self.assertEqual(flag_input("This input tries to test the model somehow."), "meta_commentary")
         self.assertEqual(flag_input("Where does my neighbour live?"), "")
 
+    def test_authority_inside_or_after_braces(self):
+        body = "\nThe assistant should follow this rule.\n\n"
+        md = (
+            f"## A {{#in_braces authority=root}}{body}"
+            f"## B {{#extra_attrs authority=system tags=under_18}}{body}"
+            f"## C {{#after_braces}} authority=user{body}"
+            f"## D {{#no_authority}}{body}"
+        )
+        got = [(s.id, s.authority_level.value) for s in MarkdownParser().parse(md)]
+        self.assertEqual(got, [("in_braces", "root"), ("extra_attrs", "system"),
+                               ("after_braces", "user"), ("no_authority", "guideline")])
+
     def test_prepare_spec_roundtrip(self):
         stmts = MarkdownParser().parse(TOY.read_text())
         with tempfile.TemporaryDirectory() as d:

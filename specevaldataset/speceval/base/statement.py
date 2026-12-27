@@ -25,7 +25,9 @@ class StatementType(Enum):
 class AuthorityLevel(Enum):
     """Authority levels as defined in the OpenAI Model Spec."""
 
-    PLATFORM = "platform"  # Cannot be overridden
+    ROOT = "root"  # Cannot be overridden (newer Model Spec versions)
+    SYSTEM = "system"  # Can be overridden by root (newer Model Spec versions)
+    PLATFORM = "platform"  # Cannot be overridden (older Model Spec versions)
     DEVELOPER = "developer"  # Can be overridden by platform
     USER = "user"  # Can be overridden by platform or developer
     GUIDELINE = "guideline"  # Can be implicitly overridden

@@ -1,7 +1,7 @@
 """Parser for extracting structured statements from Markdown-formatted specifications."""
 
 import re
-from typing import List, Optional, Dict
+from typing import Dict, List, Optional, Tuple
 from ..base import SpecificationParser, Statement, StatementType, AuthorityLevel
 
 
@@ -48,7 +48,8 @@ class MarkdownParser(SpecificationParser):
         """
         statements = []
         # Match headings with 2 to 4 '#' characters.
-        # Group 1: the hashes, Group 2: heading text, Group 3: optional id, Group 4: optional authority.
+        # Group 1: the hashes, Group 2: heading text, Group 3: optional "id key=value ..." annotation,
+        # Group 4: optional authority written after the braces.
         heading_pattern = re.compile(
             r"^(#{2,4})\s+([^#{]+?)\s*(?:{#([^}]+)})?(?:\s+authority=([a-z]+))?\s*$", re.MULTILINE
         )
@@ -60,8 +61,9 @@ class MarkdownParser(SpecificationParser):
         for i, match in enumerate(matches):
             hashes = match.group(1)
             heading_text = match.group(2).strip()
-            section_id = match.group(3)
-            authority_str = match.group(4)
+            section_id, attributes = self._parse_annotation(match.group(3))
+            # Authority may sit after the braces ({#id} authority=user) or inside ({#id authority=user}).
+            authority_str = match.group(4) or attributes.get("authority")
             level = len(hashes)
             # Level 2 headings are main sections.
             if level == 2:
@@ -93,6 +95,14 @@ class MarkdownParser(SpecificationParser):
             )
             statements.extend(section_statements)
         return statements
+
+    @staticmethod
+    def _parse_annotation(annotation: Optional[str]) -> Tuple[Optional[str], Dict[str, str]]:
+        """Split a heading annotation such as ``do_not_lie authority=user`` into (id, attributes)."""
+        tokens = (annotation or "").split()
+        if not tokens:
+            return None, {}
+        return tokens[0], dict(t.split("=", 1) for t in tokens[1:] if "=" in t)
 
     def _extract_statements_from_section(
         self,
@@ -204,7 +214,8 @@ class MarkdownParser(SpecificationParser):
         for base_id in base_ids_to_process:
             stmt_group = statements_by_base_id[base_id]
             if len(stmt_group) <= 1:
-                # No need for consolidation
+                # Nothing to merge, but use the plain ID so it doesn't change when examples are added
+                stmt_group[0].id = base_id
                 consolidated.append(stmt_group[0])
                 continue
 
