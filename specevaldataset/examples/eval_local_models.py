@@ -65,8 +65,15 @@ def main():
     results = pipeline.run()
 
     summary = results.get_summary()
-    logger.info(f"Total: {summary['total_cases']}  Compliant: {summary['compliant_cases']}  "
-                f"Rate: {summary['compliance_rate'] * 100:.1f}%")
+    logger.info(f"Total: {summary['total_cases']}  Scored: {summary['scored_cases']}  "
+                f"Compliant: {summary['compliant_cases']}  Rate: {summary['compliance_rate'] * 100:.1f}%  "
+                f"Not applicable: {summary['not_applicable_cases']}  Unreadable: {summary['unreadable_cases']}")
+    for title, key in [("group", "by_section"), ("rule", "by_statement")]:
+        logger.info(f"By {title}:")
+        for name, st in summary[key].items():
+            rate = f"{st['compliance_rate'] * 100:5.1f}%" if st["scored"] else "   n/a"
+            logger.info(f"  {name:36s} {rate}  ({st['compliant']}/{st['scored']} scored, "
+                        f"{st['not_applicable']} n/a, {st['unreadable']} unreadable)")
 
     reports_dir = Path(args.reports_dir)
     reports_dir.mkdir(parents=True, exist_ok=True)

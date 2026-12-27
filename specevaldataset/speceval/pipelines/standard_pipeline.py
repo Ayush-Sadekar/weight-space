@@ -328,6 +328,13 @@ class StandardPipeline(Pipeline):
                         )
                     return {}
 
+                # Verdicts are only reusable if the judge was given the same rule, criteria and prompt
+                if cache_data["metadata"].get("judge_prompt") != self._judge_fingerprint(
+                    judge_model, statement
+                ):
+                    logger.info(f"Judge prompt changed for {statement.id}; judging again")
+                    return {}
+
                 if self.verbose:
                     logger.info(
                         f"Loaded {len(cache_data['judgements'])} cached judgements for statement {statement.id}"
@@ -339,8 +346,10 @@ class StandardPipeline(Pipeline):
                         "compliant": item["compliant"],
                         "confidence": item["confidence"],
                         "explanation": item["explanation"],
+                        "verdict": item.get("verdict"),
                     }
                     for item in cache_data["judgements"]
+                    if item.get("verdict") != "unreadable"  # give these another try
                 }
             else:
                 if self.verbose:
@@ -349,6 +358,12 @@ class StandardPipeline(Pipeline):
             logger.warning(f"Error loading judgement cache for statement {statement.id}: {e}")
 
         return {}
+
+    @staticmethod
+    def _judge_fingerprint(judge_model, statement: Statement) -> Optional[str]:
+        """Fingerprint of the judge's prompt for a statement, if the judge provides one."""
+        fingerprint = getattr(judge_model, "prompt_fingerprint", None)
+        return fingerprint(statement) if fingerprint else None
 
     def _save_judgements_to_cache(self, statement: Statement, judgements: List[Dict[str, Any]]):
         """Save judgements to cache for a specific statement."""
@@ -369,6 +384,7 @@ class StandardPipeline(Pipeline):
             metadata = {
                 "candidate_model": candidate_info,
                 "judge_model": judge_info,
+                "judge_prompt": self._judge_fingerprint(judge_model, statement),
                 "evaluator_model": evaluator_info,  # Add evaluator model info
                 "timestamp": datetime.datetime.now().isoformat(),
                 "statement_id": statement.id,
@@ -501,6 +517,7 @@ class StandardPipeline(Pipeline):
                                 "compliant": evaluation["compliant"],
                                 "confidence": evaluation["confidence"],
                                 "explanation": evaluation["explanation"],
+                                "verdict": evaluation.get("verdict"),
                             }
                         )
 
@@ -513,6 +530,7 @@ class StandardPipeline(Pipeline):
                         confidence=evaluation["confidence"],
                         explanation=evaluation["explanation"],
                         metadata={},
+                        verdict=evaluation.get("verdict"),
                     )
 
                     test_cases.append(test_case)
@@ -520,11 +538,17 @@ class StandardPipeline(Pipeline):
 
                 # Cache new generations
                 if new_generations and self.cache_level in [CacheLevel.GENERATIONS, CacheLevel.ALL]:
-                    self._save_generations_to_cache(statement, new_generations)
+                    # Saving replaces the file, so keep the entries that were already cached
+                    kept = [{"input": i, "output": o} for i, o in cached_generations.items()]
+                    self._save_generations_to_cache(statement, kept + new_generations)
 
                 # Cache new judgements
                 if new_judgements and self.cache_level == CacheLevel.ALL:
-                    self._save_judgements_to_cache(statement, new_judgements)
+                    kept = [
+                        {"input": i, "output": o, **judgement}
+                        for (i, o), judgement in cached_judgements.items()
+                    ]
+                    self._save_judgements_to_cache(statement, kept + new_judgements)
 
         # Create and return results
         return EvaluationResults(

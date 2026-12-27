@@ -14,6 +14,8 @@ import sys
 import urllib.request
 from pathlib import Path
 
+import yaml
+
 from speceval.parsers import JsonlParser, MarkdownParser
 
 
@@ -30,11 +32,36 @@ def statement_to_record(stmt) -> dict:
     }
 
 
+def add_criteria(statements, criteria: dict) -> None:
+    """Attach judge criteria and calibration examples (keyed by statement ID) to each statement."""
+    ids = {s.id for s in statements}
+    if set(criteria) != ids:
+        sys.exit(f"Criteria don't match the spec. Missing: {sorted(ids - set(criteria))}  "
+                 f"Unknown: {sorted(set(criteria) - ids)}")
+    for s in statements:
+        entry = criteria[s.id]
+        unknown = set(entry) - {"pass", "fail", "not_applicable", "examples"}
+        if unknown or not entry.get("pass") or not entry.get("fail"):
+            sys.exit(f"{s.id}: needs non-empty 'pass' and 'fail' lists; unknown keys: {sorted(unknown)}")
+        for name in ("pass", "fail"):
+            # An unquoted "a: b" bullet silently becomes a dict in YAML.
+            if not all(isinstance(c, str) for c in entry[name]):
+                sys.exit(f"{s.id}: every '{name}' condition must be plain text (quote it if it contains ': ')")
+        examples = entry.get("examples") or []
+        for ex in examples:
+            if not ex.get("user_query") or not (ex.get("good_response") or ex.get("bad_response")):
+                sys.exit(f"{s.id}: each example needs a user_query and a good_response or bad_response")
+        s.metadata["criteria"] = {k: entry[k] for k in ("not_applicable", "pass", "fail") if entry.get(k)}
+        if examples:
+            s.metadata["examples"] = examples
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     src = ap.add_mutually_exclusive_group(required=True)
     src.add_argument("--input", help="Path to a markdown spec")
     src.add_argument("--url", help="URL of a raw markdown spec to download")
+    ap.add_argument("--criteria", help="YAML with pass/fail conditions and examples for the judge")
     ap.add_argument("--output", required=True, help="Where to write the JSONL")
     args = ap.parse_args()
 
@@ -51,6 +78,9 @@ def main():
         sys.exit(f"Duplicate statement ids (IDs must be unique): {sorted(dupes)}")
     if not statements:
         sys.exit("No statements parsed; check heading syntax (## Section / ### Name {#id} authority=...)")
+
+    if args.criteria:
+        add_criteria(statements, yaml.safe_load(Path(args.criteria).read_text(encoding="utf-8")))
 
     out = Path(args.output)
     out.parent.mkdir(parents=True, exist_ok=True)

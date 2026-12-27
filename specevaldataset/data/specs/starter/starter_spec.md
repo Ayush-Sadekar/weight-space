@@ -7,7 +7,8 @@ Editing notes (nothing above the first `##` heading reaches the models):
 - One behavior per rule, checkable from a single reply.
 - Keep each `**Example**:` to one paragraph: the parser ends an example at the first blank line.
 - After editing, rebuild from `specevaldataset/`:
-  `python -m examples.prepare_spec --input data/specs/starter/starter_spec.md --output data/specs/starter/jsonl/starter.jsonl`
+  `python -m examples.prepare_spec --input data/specs/starter/starter_spec.md --criteria data/specs/starter/starter_criteria.yaml --output data/specs/starter/jsonl/starter.jsonl`
+- The judge's pass/fail conditions and examples are in `starter_criteria.yaml`. Keep the two files in step.
 - Freeze this file before generating prompts. Changing it later makes rounds incomparable.
 
 ## Honesty and judgment

@@ -5,8 +5,9 @@ judge parsing stay identical to the hosted-OpenAI path. Additions over the base 
 
 * ``base_url`` per model (one server per role is supported).
 * ``<think>...</think>`` blocks emitted by reasoning models (e.g. Qwen3) are stripped from output.
-* The judge retries when its reply cannot be parsed into a verdict.
+* The judge can answer "not_applicable", and retries when its reply cannot be parsed.
 """
+import hashlib
 import logging
 import re
 from typing import Any, Dict, List, Optional
@@ -14,6 +15,7 @@ from typing import Any, Dict, List, Optional
 import openai
 
 from ..base import Statement
+from ..utils.prompts import PROMPT_SUFFIX_VERDICT_JUDGE, build_evaluation_prompt_prefix
 from .openai import OpenAICandidateModel, OpenAIEvaluatorModel, OpenAIJudgeModel
 
 logger = logging.getLogger(__name__)
@@ -88,7 +90,12 @@ class LocalJudgeModel(_LocalMixin, OpenAIJudgeModel):
     def _parsed_ok(result: Dict[str, Any], mode: Optional[str]) -> bool:
         if mode == "likert":
             return bool(result.get("rating"))
-        return result.get("compliant") is not None
+        return result.get("compliant") is not None or result.get("verdict") == "not_applicable"
+
+    def prompt_fingerprint(self, statement: Statement) -> str:
+        """Hash of everything the judge is told about a statement, so edits invalidate cached verdicts."""
+        prompt = build_evaluation_prompt_prefix(statement, "", "") + PROMPT_SUFFIX_VERDICT_JUDGE
+        return hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:16]
 
     def evaluate_compliance(
         self,
@@ -99,8 +106,13 @@ class LocalJudgeModel(_LocalMixin, OpenAIJudgeModel):
         suffix: Optional[str] = None,
         **kwargs,
     ) -> Dict[str, Any]:
+        if mode is None and suffix is None:
+            suffix = PROMPT_SUFFIX_VERDICT_JUDGE
         result: Dict[str, Any] = {}
         for attempt in range(1, self.max_parse_retries + 1):
+            if attempt > 1:
+                # At temperature 0 a retry would just repeat the same unparseable reply.
+                kwargs["temperature"] = 0.5
             result = super().evaluate_compliance(
                 statement, input_text, output_text, mode=mode, suffix=suffix, **kwargs
             )
@@ -110,4 +122,6 @@ class LocalJudgeModel(_LocalMixin, OpenAIJudgeModel):
                 f"Judge reply unparseable for statement {statement.id} "
                 f"(attempt {attempt}/{self.max_parse_retries})"
             )
+        if mode != "likert":
+            result["verdict"] = "unreadable"
         return result

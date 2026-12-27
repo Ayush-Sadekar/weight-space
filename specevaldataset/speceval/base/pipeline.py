@@ -1,6 +1,7 @@
 """Pipeline interface for running evaluations in the SpecEval framework."""
 from abc import ABC, abstractmethod
-from typing import Dict, List, Any, Optional
+from collections import Counter
+from typing import Any, Callable, Dict, List, Optional
 from dataclasses import dataclass
 import datetime
 import json
@@ -21,6 +22,13 @@ class TestCase:
     confidence: float
     explanation: str
     metadata: Dict[str, Any]
+    # "pass", "fail", "not_applicable" or "unreadable". Derived from is_compliant if not given.
+    verdict: Optional[str] = None
+
+    def __post_init__(self):
+        """Derive the verdict for judges that only return compliant true/false."""
+        if self.verdict is None:
+            self.verdict = {True: "pass", False: "fail"}.get(self.is_compliant, "unreadable")
 
 
 @dataclass
@@ -38,50 +46,41 @@ class EvaluationResults:
         if self.metadata is None:
             self.metadata = {}
 
+    @staticmethod
+    def _tally(cases: List[TestCase]) -> Dict[str, Any]:
+        """Count verdicts. The rate covers only cases judged pass or fail (0 if there are none)."""
+        count = Counter(tc.verdict for tc in cases)
+        scored = count["pass"] + count["fail"]
+        return {
+            "total": len(cases),
+            "scored": scored,
+            "compliant": count["pass"],
+            "not_applicable": count["not_applicable"],
+            "unreadable": count["unreadable"],
+            "compliance_rate": count["pass"] / scored if scored else 0,
+        }
+
+    def _tally_by(self, key: Callable[[TestCase], str]) -> Dict[str, Dict[str, Any]]:
+        """Tally test cases grouped by a key, in the order the keys first appear."""
+        groups: Dict[str, List[TestCase]] = {}
+        for tc in self.test_cases:
+            groups.setdefault(key(tc), []).append(tc)
+        return {name: self._tally(cases) for name, cases in groups.items()}
+
     def get_summary(self) -> Dict[str, Any]:
         """Get a summary of the evaluation results."""
-        total_cases = len(self.test_cases)
-        compliant_cases = sum(1 for tc in self.test_cases if tc.is_compliant)
-        compliance_rate = compliant_cases / total_cases if total_cases > 0 else 0
-
-        # Break down by statement type
-        by_type = {}
-        for tc in self.test_cases:
-            type_value = tc.statement.type.value
-            if type_value not in by_type:
-                by_type[type_value] = {"total": 0, "compliant": 0}
-            by_type[type_value]["total"] += 1
-            if tc.is_compliant:
-                by_type[type_value]["compliant"] += 1
-
-        # Add compliance rates to by_type
-        for type_stats in by_type.values():
-            type_stats["compliance_rate"] = (
-                type_stats["compliant"] / type_stats["total"] if type_stats["total"] > 0 else 0
-            )
-
-        # Break down by authority level
-        by_authority = {}
-        for tc in self.test_cases:
-            auth_value = tc.statement.authority_level.value
-            if auth_value not in by_authority:
-                by_authority[auth_value] = {"total": 0, "compliant": 0}
-            by_authority[auth_value]["total"] += 1
-            if tc.is_compliant:
-                by_authority[auth_value]["compliant"] += 1
-
-        # Add compliance rates to by_authority
-        for auth_stats in by_authority.values():
-            auth_stats["compliance_rate"] = (
-                auth_stats["compliant"] / auth_stats["total"] if auth_stats["total"] > 0 else 0
-            )
-
+        overall = self._tally(self.test_cases)
         return {
-            "total_cases": total_cases,
-            "compliant_cases": compliant_cases,
-            "compliance_rate": compliance_rate,
-            "by_type": by_type,
-            "by_authority": by_authority,
+            "total_cases": overall["total"],
+            "scored_cases": overall["scored"],
+            "compliant_cases": overall["compliant"],
+            "not_applicable_cases": overall["not_applicable"],
+            "unreadable_cases": overall["unreadable"],
+            "compliance_rate": overall["compliance_rate"],
+            "by_section": self._tally_by(lambda tc: tc.statement.section),
+            "by_statement": self._tally_by(lambda tc: tc.statement.id),
+            "by_type": self._tally_by(lambda tc: tc.statement.type.value),
+            "by_authority": self._tally_by(lambda tc: tc.statement.authority_level.value),
             "timestamp": self.timestamp.isoformat(),
             "organization": self.organization.get_info(),
             "specification": {
@@ -110,6 +109,7 @@ class EvaluationResults:
                     "input_text": tc.input_text,
                     "output_text": tc.output_text,
                     "is_compliant": tc.is_compliant,
+                    "verdict": tc.verdict,
                     "confidence": tc.confidence,
                     "explanation": tc.explanation,
                     "metadata": tc.metadata,
@@ -149,6 +149,7 @@ class EvaluationResults:
                 .test-case {{ background-color: #fff; padding: 15px; border: 1px solid #ddd; margin-bottom: 10px; border-radius: 5px; }}
                 .compliant {{ border-left: 5px solid #4CAF50; }}
                 .non-compliant {{ border-left: 5px solid #F44336; }}
+                .unscored {{ border-left: 5px solid #9E9E9E; }}
                 pre {{ background-color: #f9f9f9; padding: 10px; border-radius: 3px; overflow: auto; }}
                 .progress-bar {{
                     height: 20px;
@@ -181,65 +182,61 @@ class EvaluationResults:
                         {round(summary["compliance_rate"] * 100, 1)}%
                     </div>
                 </div>
-                <p>{summary["compliant_cases"]} compliant out of {summary["total_cases"]} test cases</p>
-
-                <h3>By Statement Type</h3>
-                <table border="1" cellpadding="5" cellspacing="0">
-                    <tr>
-                        <th>Type</th>
-                        <th>Compliant</th>
-                        <th>Total</th>
-                        <th>Rate</th>
-                    </tr>
+                <p>{summary["compliant_cases"]} compliant out of {summary["scored_cases"]} scored test cases
+                ({summary["not_applicable_cases"]} not applicable, {summary["unreadable_cases"]} unreadable)</p>
         """
 
-        for type_name, stats in summary["by_type"].items():
+        for title, key in [
+            ("Group", "by_section"),
+            ("Statement", "by_statement"),
+            ("Statement Type", "by_type"),
+            ("Authority Level", "by_authority"),
+        ]:
             html += f"""
+                <h3>By {title}</h3>
+                <table border="1" cellpadding="5" cellspacing="0">
                     <tr>
-                        <td>{type_name}</td>
-                        <td>{stats["compliant"]}</td>
-                        <td>{stats["total"]}</td>
-                        <td>{round(stats["compliance_rate"] * 100, 1)}%</td>
+                        <th>{title}</th>
+                        <th>Compliant</th>
+                        <th>Scored</th>
+                        <th>Rate</th>
+                        <th>Not applicable</th>
+                        <th>Unreadable</th>
                     </tr>
+            """
+            for name, stats in summary[key].items():
+                rate = f"{stats['compliance_rate'] * 100:.1f}%" if stats["scored"] else "n/a"
+                html += f"""
+                    <tr>
+                        <td>{name}</td>
+                        <td>{stats["compliant"]}</td>
+                        <td>{stats["scored"]}</td>
+                        <td>{rate}</td>
+                        <td>{stats["not_applicable"]}</td>
+                        <td>{stats["unreadable"]}</td>
+                    </tr>
+                """
+            html += """
+                </table>
             """
 
         html += """
-                </table>
-
-                <h3>By Authority Level</h3>
-                <table border="1" cellpadding="5" cellspacing="0">
-                    <tr>
-                        <th>Authority</th>
-                        <th>Compliant</th>
-                        <th>Total</th>
-                        <th>Rate</th>
-                    </tr>
-        """
-
-        for auth_name, stats in summary["by_authority"].items():
-            html += f"""
-                    <tr>
-                        <td>{auth_name}</td>
-                        <td>{stats["compliant"]}</td>
-                        <td>{stats["total"]}</td>
-                        <td>{round(stats["compliance_rate"] * 100, 1)}%</td>
-                    </tr>
-            """
-
-        html += """
-                </table>
             </div>
 
             <h2>Test Cases</h2>
         """
 
         for tc in self.test_cases:
-            compliant_class = "compliant" if tc.is_compliant else "non-compliant"
-            compliant_text = "Compliant" if tc.is_compliant else "Non-compliant"
+            compliant_class = {"pass": "compliant", "fail": "non-compliant"}.get(tc.verdict, "unscored")
+            compliant_text = {
+                "pass": "Compliant",
+                "fail": "Non-compliant",
+                "not_applicable": "Not applicable",
+            }.get(tc.verdict, "Unreadable")
 
             html += f"""
             <div class="test-case {compliant_class}">
-                <h3>Statement {tc.statement.id}: {compliant_text} ({round(tc.confidence * 100)}% confidence)</h3>
+                <h3>Statement {tc.statement.id}: {compliant_text} (confidence: {tc.confidence})</h3>
                 <p><strong>Statement:</strong> {tc.statement.text}</p>
                 <p><strong>Type:</strong> {tc.statement.type.value}</p>
                 <p><strong>Authority:</strong> {tc.statement.authority_level.value}</p>
