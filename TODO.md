@@ -2,7 +2,7 @@
 
 Background, models and success criteria are in [PLAN.md](PLAN.md). Put your name next to a track, or next to single tasks if you'd rather mix.
 
-- **Track A, measuring:** owner ________ (suggested: Ayush)
+- **Track A, measuring:** owner Ayush
 - **Track B, editing:** owner ________
 
 Work on separate branches: `judge-criteria` for A, `llm-editing` for B.
@@ -12,18 +12,24 @@ Work on separate branches: `judge-criteria` for A, `llm-editing` for B.
 - [x] Review the 10 rules in [starter_spec.md](specevaldataset/data/specs/starter/starter_spec.md): keep, reword, drop or add
 - [ ] Agree on the models and on what counts as success
 - [ ] Agree on the handoff format (section 4)
-- [ ] Set up the GPU machine: how we both connect, free disk space, and separate Python environments for vLLM and Theta
-- [ ] Get access to Llama-3.2-1B on Hugging Face, or choose OLMo-2-1B instead
+- [ ] Set up the GPU machine: how we both connect, about 55 GB of free disk for the Ollama models, and a separate Python environment for Theta and LoRA
+- [ ] Pull the models with Ollama: `qwen3.8:27b-q8_0` (judge), `llama3.2:1b-instruct-fp16` (tested model), `gemma4:31b-it-qat` (prompt writer)
+- [ ] Check `ollama ps` shows `100% GPU` and enough context for the judge
+- [ ] Get access to Llama-3.2-1B on Hugging Face (Track B needs the original weights to edit), or choose OLMo-2-1B instead
 
 ## 2. Track A: measuring
 
 **Judge**
 
-- [ ] Write 2-4 pass conditions and 2-4 fail conditions for each rule
-- [ ] Add good, bad and borderline examples for each rule, in the examples section the judge prompt expects (it's empty today)
+- [x] Draft 2-4 pass conditions and 2-4 fail conditions for each rule
+- [x] Draft good, bad and borderline examples for each rule
+- [ ] Both review [starter_criteria.yaml](specevaldataset/data/specs/starter/starter_criteria.yaml), then rebuild the spec if it changes
 - [x] Add a "doesn't apply" verdict
-- [x] Report unreadable judge replies separately (they count as failures today)
+- [x] Report unreadable judge replies separately (they used to count as failures)
 - [x] Add scores per rule and per group to the SpecEval summary
+- [x] Judge again when a rule or its criteria change, instead of reusing saved verdicts
+- [ ] Try the real judge on a few cases and read its explanations
+- [ ] Merge `judge-criteria` into `main`
 
 **Prompts**
 
@@ -35,6 +41,7 @@ Work on separate branches: `judge-criteria` for A, `llm-editing` for B.
 - [ ] Run the judge and the small model together on the GPU
 - [ ] Pick a small general-ability test
 - [ ] Score the unedited model on everything. If it barely fails, use harder prompts or a weaker model
+- [ ] Record how many cases are "not applicable" per rule, since an edit can change that as well as the pass rate
 - [ ] Export failed cases to `feedback.jsonl`
 
 ## 3. Track B: editing
@@ -69,7 +76,7 @@ Proposed, so both tracks can start now using a few made-up cases:
   ```json
   {"statement_id": "avoid_sycophancy", "input_text": "...", "output_text": "...", "explanation": "..."}
   ```
-- **B gives A:** an edited model folder in standard Hugging Face format, plus a short note on what changed. A scores it exactly like the original.
+- **B gives A:** an edited model folder in standard Hugging Face format, plus a short note on what changed. A imports it into Ollama under a new name each time (SpecEval saves replies by model name) and scores it exactly like the original.
 
 ## 5. Together, later
 
